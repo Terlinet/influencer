@@ -29,6 +29,7 @@ class _TeleprompterPageState extends State<TeleprompterPage>
   int _cameraSession = 0;
   double _scrollSpeed = 35;
   double _fontSize = 30;
+  double _backgroundDim = 0.2; // Background dimming / focus effect
 
   @override
   void initState() {
@@ -213,6 +214,30 @@ class _TeleprompterPageState extends State<TeleprompterPage>
     }
   }
 
+  void _toggleBackgroundEffect() {
+    setState(() {
+      if (_backgroundDim <= 0.0) {
+        _backgroundDim = 0.35;
+      } else if (_backgroundDim <= 0.35) {
+        _backgroundDim = 0.6;
+      } else {
+        _backgroundDim = 0.0;
+      }
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          _backgroundDim == 0.0
+              ? 'Efeito de fundo desativado'
+              : _backgroundDim == 0.35
+                  ? 'Fundo esmaecido (Destaque moderado)'
+                  : 'Fundo escurecido (Foco máximo)',
+        ),
+        duration: const Duration(seconds: 1),
+      ),
+    );
+  }
+
   Future<void> _toggleRecording() async {
     final controller = _cameraController;
     if (controller == null || !controller.value.isInitialized) return;
@@ -280,7 +305,9 @@ class _TeleprompterPageState extends State<TeleprompterPage>
           if (cameraReady) Positioned.fill(child: CameraPreview(controller!)),
           if (cameraReady)
             Positioned.fill(
-              child: ColoredBox(color: Colors.black.withValues(alpha: 0.12)),
+              child: ColoredBox(
+                color: Colors.black.withValues(alpha: _backgroundDim),
+              ),
             ),
           SafeArea(
             child: _cameraError != null
@@ -495,7 +522,18 @@ class _TeleprompterPageState extends State<TeleprompterPage>
           Row(
             children: [
               IconButton(
-                tooltip: _isPlaying ? 'Pausar' : 'Continuar',
+                tooltip: 'Efeito Fundo em Destaque',
+                onPressed: _toggleBackgroundEffect,
+                icon: Icon(
+                  _backgroundDim > 0
+                      ? Icons.portrait_rounded
+                      : Icons.portrait_outlined,
+                  color: _backgroundDim > 0 ? Colors.greenAccent : Colors.white,
+                ),
+              ),
+              const SizedBox(width: 8),
+              IconButton(
+                tooltip: _isPlaying ? 'Pausar' : 'Constante' 'Pausar',
                 onPressed: _toggleScrolling,
                 icon: Icon(
                   _isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
