@@ -2,6 +2,7 @@
 
 Aplicativo Flutter de teleprompter para criadores de conteúdo. Escreva um
 roteiro, abra a câmera frontal e acompanhe o texto com rolagem ajustável.
+Vídeos de instruções podem ser colocados em `assets/videos/`.
 
 ## Executar
 
