@@ -1,0 +1,421 @@
+import 'dart:async';
+
+import 'package:camera/camera.dart';
+import 'package:flutter/material.dart';
+
+class TeleprompterPage extends StatefulWidget {
+  const TeleprompterPage({super.key, required this.script});
+
+  final String script;
+
+  @override
+  State<TeleprompterPage> createState() => _TeleprompterPageState();
+}
+
+class _TeleprompterPageState extends State<TeleprompterPage>
+    with WidgetsBindingObserver {
+  final ScrollController _scrollController = ScrollController();
+  CameraController? _cameraController;
+  List<CameraDescription> _cameras = [];
+  CameraDescription? _selectedCamera;
+  Timer? _scrollTimer;
+  String? _cameraError;
+  bool _isCameraLoading = true;
+  bool _isPlaying = false;
+  int _cameraSession = 0;
+  double _scrollSpeed = 35;
+  double _fontSize = 30;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _loadCameras();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _scrollTimer?.cancel();
+    _scrollTimer = null;
+    _scrollController.dispose();
+    _cameraSession++;
+    final cameraController = _cameraController;
+    _cameraController = null;
+    if (cameraController != null) unawaited(cameraController.dispose());
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.paused) {
+      _cameraSession++;
+      _stopScrolling();
+      final cameraController = _cameraController;
+      _cameraController = null;
+      if (mounted) {
+        setState(() {
+          _isCameraLoading = true;
+        });
+      }
+      if (cameraController != null) unawaited(cameraController.dispose());
+    } else if (state == AppLifecycleState.resumed &&
+        _selectedCamera != null &&
+        _cameraController == null) {
+      unawaited(_openCamera(_selectedCamera!));
+    }
+  }
+
+  Future<void> _loadCameras() async {
+    try {
+      _cameras = await availableCameras();
+      if (_cameras.isEmpty) {
+        throw CameraException(
+          'NoCamerasAvailable',
+          'Nenhuma câmera foi encontrada neste dispositivo.',
+        );
+      }
+
+      _selectedCamera = _cameras.firstWhere(
+        (camera) => camera.lensDirection == CameraLensDirection.front,
+        orElse: () => _cameras.first,
+      );
+      await _openCamera(_selectedCamera!);
+    } catch (error) {
+      _showCameraError(error);
+    }
+  }
+
+  Future<void> _openCamera(CameraDescription description) async {
+    final session = ++_cameraSession;
+    if (mounted) {
+      setState(() {
+        _isCameraLoading = true;
+        _cameraError = null;
+      });
+    }
+
+    final previousController = _cameraController;
+    _cameraController = null;
+    if (previousController != null) await previousController.dispose();
+    if (!mounted || session != _cameraSession) return;
+
+    final controller = CameraController(
+      description,
+      ResolutionPreset.high,
+      enableAudio: false,
+    );
+    _cameraController = controller;
+
+    try {
+      await controller.initialize();
+      if (!mounted || session != _cameraSession) {
+        await controller.dispose();
+        return;
+      }
+      _selectedCamera = description;
+      setState(() {
+        _isCameraLoading = false;
+      });
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && session == _cameraSession) _startScrolling();
+      });
+    } catch (error) {
+      await controller.dispose();
+      if (!mounted || session != _cameraSession) return;
+      _cameraController = null;
+      _showCameraError(error);
+    }
+  }
+
+  void _showCameraError(Object error) {
+    if (!mounted) return;
+    setState(() {
+      _isCameraLoading = false;
+      _cameraError = switch (error) {
+        CameraException(code: 'CameraAccessDenied') =>
+          'Permita o acesso à câmera nas configurações do dispositivo.',
+        CameraException(code: 'CameraAccessDeniedWithoutPrompt') =>
+          'O acesso à câmera está bloqueado. Habilite-o nas configurações.',
+        CameraException(code: 'CameraAccessRestricted') =>
+          'O acesso à câmera está restrito neste dispositivo.',
+        CameraException(code: 'NoCamerasAvailable') =>
+          'Nenhuma câmera foi encontrada neste dispositivo.',
+        _ => 'Não foi possível iniciar a câmera: $error',
+      };
+    });
+  }
+
+  Future<void> _switchCamera() async {
+    if (_isCameraLoading || _cameras.length < 2) return;
+    final currentIndex = _cameras.indexOf(_selectedCamera!);
+    final nextCamera = _cameras[(currentIndex + 1) % _cameras.length];
+    _stopScrolling();
+    await _openCamera(nextCamera);
+  }
+
+  void _startScrolling() {
+    _scrollTimer?.cancel();
+    if (!_scrollController.hasClients) return;
+
+    if (_scrollController.position.atEdge &&
+        _scrollController.position.pixels > 0) {
+      _scrollController.jumpTo(0);
+    }
+    setState(() {
+      _isPlaying = true;
+    });
+    _scrollTimer = Timer.periodic(const Duration(milliseconds: 30), (timer) {
+      if (!_scrollController.hasClients) return;
+      final position = _scrollController.position;
+      final nextOffset = position.pixels + (_scrollSpeed * 0.03);
+      if (nextOffset >= position.maxScrollExtent) {
+        _scrollController.jumpTo(position.maxScrollExtent);
+        timer.cancel();
+        if (mounted) {
+          setState(() {
+            _isPlaying = false;
+          });
+        }
+      } else {
+        _scrollController.jumpTo(nextOffset);
+      }
+    });
+  }
+
+  void _stopScrolling() {
+    _scrollTimer?.cancel();
+    _scrollTimer = null;
+    if (_isPlaying && mounted) {
+      setState(() {
+        _isPlaying = false;
+      });
+    }
+  }
+
+  void _toggleScrolling() {
+    if (_isPlaying) {
+      _stopScrolling();
+    } else {
+      _startScrolling();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final controller = _cameraController;
+    final cameraReady = controller?.value.isInitialized == true;
+
+    return Scaffold(
+      backgroundColor: Colors.black,
+      body: Stack(
+        children: [
+          if (cameraReady) Positioned.fill(child: CameraPreview(controller!)),
+          if (cameraReady)
+            Positioned.fill(
+              child: ColoredBox(color: Colors.black.withValues(alpha: 0.12)),
+            ),
+          SafeArea(
+            child:
+                _cameraError != null
+                    ? _buildCameraError()
+                    : _isCameraLoading
+                    ? _buildLoading()
+                    : _buildTeleprompter(),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildLoading() {
+    return Column(
+      children: [
+        _buildTopBar(),
+        const Expanded(
+          child: Center(child: CircularProgressIndicator(color: Colors.white)),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildCameraError() {
+    return Column(
+      children: [
+        _buildTopBar(),
+        Expanded(
+          child: Center(
+            child: Padding(
+              padding: const EdgeInsets.all(32),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(
+                    Icons.no_photography_outlined,
+                    color: Colors.white,
+                    size: 48,
+                  ),
+                  const SizedBox(height: 16),
+                  Text(
+                    _cameraError!,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(color: Colors.white, fontSize: 16),
+                  ),
+                  const SizedBox(height: 24),
+                  OutlinedButton.icon(
+                    onPressed:
+                        _selectedCamera == null
+                            ? _loadCameras
+                            : () => _openCamera(_selectedCamera!),
+                    icon: const Icon(Icons.refresh),
+                    label: const Text('Tentar novamente'),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Colors.white,
+                      side: const BorderSide(color: Colors.white),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildTeleprompter() {
+    return Column(
+      children: [
+        _buildTopBar(),
+        Expanded(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+            child: LayoutBuilder(
+              builder:
+                  (context, constraints) => SingleChildScrollView(
+                    controller: _scrollController,
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(
+                        minHeight: constraints.maxHeight,
+                      ),
+                      child: Center(
+                        child: Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 18,
+                            vertical: 22,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.46),
+                            borderRadius: BorderRadius.circular(18),
+                          ),
+                          child: Text(
+                            widget.script,
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: _fontSize,
+                              height: 1.5,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+            ),
+          ),
+        ),
+        _buildControls(),
+      ],
+    );
+  }
+
+  Widget _buildTopBar() {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      child: Row(
+        children: [
+          IconButton(
+            tooltip: 'Voltar',
+            onPressed: () => Navigator.of(context).pop(),
+            icon: const Icon(Icons.close, color: Colors.white),
+          ),
+          const Expanded(
+            child: Text(
+              'TELEPROMPTER',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: Colors.white,
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                letterSpacing: 2,
+              ),
+            ),
+          ),
+          IconButton(
+            tooltip: 'Alternar câmera',
+            onPressed: _cameras.length < 2 ? null : _switchCamera,
+            icon: const Icon(Icons.flip_camera_ios_outlined),
+            color: Colors.white,
+            disabledColor: Colors.white38,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildControls() {
+    return Container(
+      color: Colors.black.withValues(alpha: 0.82),
+      padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              IconButton(
+                tooltip: _isPlaying ? 'Pausar' : 'Continuar',
+                onPressed: _toggleScrolling,
+                icon: Icon(
+                  _isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                  color: Colors.white,
+                  size: 32,
+                ),
+              ),
+              const SizedBox(width: 8),
+              const Text('Velocidade', style: TextStyle(color: Colors.white70)),
+              Expanded(
+                child: Slider(
+                  min: 15,
+                  max: 100,
+                  divisions: 17,
+                  value: _scrollSpeed,
+                  label: '${_scrollSpeed.round()}',
+                  onChanged: (value) => setState(() => _scrollSpeed = value),
+                ),
+              ),
+              IconButton(
+                tooltip: 'Aumentar texto',
+                onPressed:
+                    _fontSize >= 48
+                        ? null
+                        : () => setState(() => _fontSize += 2),
+                icon: const Icon(Icons.text_increase, color: Colors.white),
+              ),
+              IconButton(
+                tooltip: 'Diminuir texto',
+                onPressed:
+                    _fontSize <= 20
+                        ? null
+                        : () => setState(() => _fontSize -= 2),
+                icon: const Icon(Icons.text_decrease, color: Colors.white),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
