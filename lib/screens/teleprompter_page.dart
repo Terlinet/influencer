@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
+import 'video_trim_page.dart';
 
 class TeleprompterPage extends StatefulWidget {
   const TeleprompterPage({super.key, required this.script});
@@ -19,9 +20,12 @@ class _TeleprompterPageState extends State<TeleprompterPage>
   List<CameraDescription> _cameras = [];
   CameraDescription? _selectedCamera;
   Timer? _scrollTimer;
+  Timer? _recordingTimer;
   String? _cameraError;
   bool _isCameraLoading = true;
   bool _isPlaying = false;
+  bool _isRecording = false;
+  int _recordingSeconds = 0;
   int _cameraSession = 0;
   double _scrollSpeed = 35;
   double _fontSize = 30;
@@ -38,6 +42,8 @@ class _TeleprompterPageState extends State<TeleprompterPage>
     WidgetsBinding.instance.removeObserver(this);
     _scrollTimer?.cancel();
     _scrollTimer = null;
+    _recordingTimer?.cancel();
+    _recordingTimer = null;
     _scrollController.dispose();
     _cameraSession++;
     final cameraController = _cameraController;
@@ -52,6 +58,11 @@ class _TeleprompterPageState extends State<TeleprompterPage>
         state == AppLifecycleState.paused) {
       _cameraSession++;
       _stopScrolling();
+      _recordingTimer?.cancel();
+      _recordingTimer = null;
+      if (_isRecording) {
+        _isRecording = false;
+      }
       final cameraController = _cameraController;
       _cameraController = null;
       if (mounted) {
@@ -104,7 +115,7 @@ class _TeleprompterPageState extends State<TeleprompterPage>
     final controller = CameraController(
       description,
       ResolutionPreset.high,
-      enableAudio: false,
+      enableAudio: true,
     );
     _cameraController = controller;
 
@@ -135,11 +146,11 @@ class _TeleprompterPageState extends State<TeleprompterPage>
       _isCameraLoading = false;
       _cameraError = switch (error) {
         CameraException(code: 'CameraAccessDenied') =>
-          'Permita o acesso à câmera nas configurações do dispositivo.',
+          'Permita o acesso à câmera e microfone nas configurações do dispositivo.',
         CameraException(code: 'CameraAccessDeniedWithoutPrompt') =>
-          'O acesso à câmera está bloqueado. Habilite-o nas configurações.',
+          'O acesso à câmera e microfone está bloqueado.',
         CameraException(code: 'CameraAccessRestricted') =>
-          'O acesso à câmera está restrito neste dispositivo.',
+          'O acesso à câmera está restrito.',
         CameraException(code: 'NoCamerasAvailable') =>
           'Nenhuma câmera foi encontrada neste dispositivo.',
         _ => 'Não foi possível iniciar a câmera: $error',
@@ -202,6 +213,61 @@ class _TeleprompterPageState extends State<TeleprompterPage>
     }
   }
 
+  Future<void> _toggleRecording() async {
+    final controller = _cameraController;
+    if (controller == null || !controller.value.isInitialized) return;
+
+    if (_isRecording) {
+      try {
+        final file = await controller.stopVideoRecording();
+        _recordingTimer?.cancel();
+        _recordingTimer = null;
+        setState(() {
+          _isRecording = false;
+          _recordingSeconds = 0;
+        });
+
+        if (!mounted) return;
+        Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (_) => VideoTrimPage(videoPath: file.path),
+          ),
+        );
+      } catch (error) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Erro ao parar gravação: $error')),
+        );
+      }
+    } else {
+      try {
+        await controller.startVideoRecording();
+        setState(() {
+          _isRecording = true;
+          _recordingSeconds = 0;
+        });
+        _recordingTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+          if (mounted) {
+            setState(() {
+              _recordingSeconds++;
+            });
+          }
+        });
+      } catch (error) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Erro ao iniciar gravação: $error')),
+        );
+      }
+    }
+  }
+
+  String _formatRecordingTime(int seconds) {
+    final mins = seconds ~/ 60;
+    final secs = seconds % 60;
+    return '${mins.toString().padLeft(2, '0')}:${secs.toString().padLeft(2, '0')}';
+  }
+
   @override
   Widget build(BuildContext context) {
     final controller = _cameraController;
@@ -217,10 +283,9 @@ class _TeleprompterPageState extends State<TeleprompterPage>
               child: ColoredBox(color: Colors.black.withValues(alpha: 0.12)),
             ),
           SafeArea(
-            child:
-                _cameraError != null
-                    ? _buildCameraError()
-                    : _isCameraLoading
+            child: _cameraError != null
+                ? _buildCameraError()
+                : _isCameraLoading
                     ? _buildLoading()
                     : _buildTeleprompter(),
           ),
@@ -264,10 +329,9 @@ class _TeleprompterPageState extends State<TeleprompterPage>
                   ),
                   const SizedBox(height: 24),
                   OutlinedButton.icon(
-                    onPressed:
-                        _selectedCamera == null
-                            ? _loadCameras
-                            : () => _openCamera(_selectedCamera!),
+                    onPressed: _selectedCamera == null
+                        ? _loadCameras
+                        : () => _openCamera(_selectedCamera!),
                     icon: const Icon(Icons.refresh),
                     label: const Text('Tentar novamente'),
                     style: OutlinedButton.styleFrom(
@@ -288,42 +352,65 @@ class _TeleprompterPageState extends State<TeleprompterPage>
     return Column(
       children: [
         _buildTopBar(),
+        if (_isRecording)
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+            color: Colors.red.withValues(alpha: 0.8),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(
+                  Icons.fiber_manual_record,
+                  color: Colors.white,
+                  size: 16,
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  'GRAVANDO: ${_formatRecordingTime(_recordingSeconds)}',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.bold,
+                    letterSpacing: 1.2,
+                  ),
+                ),
+              ],
+            ),
+          ),
         Expanded(
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
             child: LayoutBuilder(
-              builder:
-                  (context, constraints) => SingleChildScrollView(
-                    controller: _scrollController,
-                    child: ConstrainedBox(
-                      constraints: BoxConstraints(
-                        minHeight: constraints.maxHeight,
+              builder: (context, constraints) => SingleChildScrollView(
+                controller: _scrollController,
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    minHeight: constraints.maxHeight,
+                  ),
+                  child: Center(
+                    child: Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 18,
+                        vertical: 22,
                       ),
-                      child: Center(
-                        child: Container(
-                          width: double.infinity,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 18,
-                            vertical: 22,
-                          ),
-                          decoration: BoxDecoration(
-                            color: Colors.black.withValues(alpha: 0.46),
-                            borderRadius: BorderRadius.circular(18),
-                          ),
-                          child: Text(
-                            widget.script,
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              color: Colors.white,
-                              fontSize: _fontSize,
-                              height: 1.5,
-                              fontWeight: FontWeight.w500,
-                            ),
-                          ),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.46),
+                        borderRadius: BorderRadius.circular(18),
+                      ),
+                      child: Text(
+                        widget.script,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: _fontSize,
+                          height: 1.5,
+                          fontWeight: FontWeight.w500,
                         ),
                       ),
                     ),
                   ),
+                ),
+              ),
             ),
           ),
         ),
@@ -374,6 +461,38 @@ class _TeleprompterPageState extends State<TeleprompterPage>
         mainAxisSize: MainAxisSize.min,
         children: [
           Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              GestureDetector(
+                onTap: _toggleRecording,
+                child: Container(
+                  width: 64,
+                  height: 64,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    border: Border.all(color: Colors.white, width: 4),
+                  ),
+                  child: Center(
+                    child: Container(
+                      width: 48,
+                      height: 48,
+                      decoration: BoxDecoration(
+                        shape: _isRecording
+                            ? BoxShape.rectangle
+                            : BoxShape.circle,
+                        borderRadius: _isRecording
+                            ? BorderRadius.circular(8)
+                            : null,
+                        color: Colors.red,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Row(
             children: [
               IconButton(
                 tooltip: _isPlaying ? 'Pausar' : 'Continuar',
@@ -398,18 +517,16 @@ class _TeleprompterPageState extends State<TeleprompterPage>
               ),
               IconButton(
                 tooltip: 'Aumentar texto',
-                onPressed:
-                    _fontSize >= 48
-                        ? null
-                        : () => setState(() => _fontSize += 2),
+                onPressed: _fontSize >= 48
+                    ? null
+                    : () => setState(() => _fontSize += 2),
                 icon: const Icon(Icons.text_increase, color: Colors.white),
               ),
               IconButton(
                 tooltip: 'Diminuir texto',
-                onPressed:
-                    _fontSize <= 20
-                        ? null
-                        : () => setState(() => _fontSize -= 2),
+                onPressed: _fontSize <= 20
+                    ? null
+                    : () => setState(() => _fontSize -= 2),
                 icon: const Icon(Icons.text_decrease, color: Colors.white),
               ),
             ],
