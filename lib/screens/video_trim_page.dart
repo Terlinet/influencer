@@ -1,6 +1,6 @@
-import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:video_player/video_player.dart';
+import '../utils/video_loader.dart';
 
 class VideoTrimPage extends StatefulWidget {
   const VideoTrimPage({super.key, required this.videoPath});
@@ -24,7 +24,7 @@ class _VideoTrimPageState extends State<VideoTrimPage> {
   @override
   void initState() {
     super.initState();
-    _controller = VideoPlayerController.file(File(widget.videoPath));
+    _controller = createVideoPlayerController(widget.videoPath);
     _initializeVideo();
   }
 
@@ -242,8 +242,8 @@ class _VideoTrimPageState extends State<VideoTrimPage> {
                                         : Icons.play_arrow_rounded,
                                   ),
                                   style: IconButton.styleFrom(
-                                    backgroundColor: Colors.redAccent,
                                     foregroundColor: Colors.white,
+                                    backgroundColor: Colors.redAccent,
                                   ),
                                 ),
                               ],
