@@ -1,4 +1,6 @@
+import 'package:file_saver/file_saver.dart';
 import 'package:flutter/material.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:video_player/video_player.dart';
 import '../utils/video_loader.dart';
 
@@ -86,28 +88,122 @@ class _VideoTrimPageState extends State<VideoTrimPage> {
         '${seconds.toString().padLeft(2, '0')}.$millis';
   }
 
-  void _saveTrimmedVideo() {
-    showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Vídeo salvo com sucesso!'),
-        content: Text(
-          'Seu vídeo foi cortado e salvo na memória cache do dispositivo.\n\n'
-          'Início: ${_formatDuration(_trimStart)}\n'
-          'Fim: ${_formatDuration(_trimEnd)}\n'
-          'Duração final: ${_formatDuration(_trimEnd - _trimStart)}',
+  Future<void> _promptSaveLocation() async {
+    final scaffoldMessenger = ScaffoldMessenger.of(context);
+    final navigator = Navigator.of(context);
+
+    try {
+      showDialog(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => const Center(
+          child: CircularProgressIndicator(color: Colors.white),
         ),
-        actions: [
-          TextButton(
-            onPressed: () {
-              Navigator.of(context).pop(); // close dialog
-              Navigator.of(context).popUntil((route) => route.isFirst); // back to home
-            },
-            child: const Text('Concluir'),
+      );
+
+      final xFile = XFile(widget.videoPath);
+      final bytes = await xFile.readAsBytes();
+
+      if (!mounted) return;
+      navigator.pop(); // remove loading dialog
+
+      if (!mounted) return;
+      showModalBottomSheet(
+        context: context,
+        backgroundColor: Colors.white,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        ),
+        builder: (bottomSheetContext) => Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Onde deseja salvar o vídeo?',
+                style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'Início: ${_formatDuration(_trimStart)} | Fim: ${_formatDuration(_trimEnd)}\n'
+                'Escolha como deseja exportar seu vídeo.',
+                style: Theme.of(
+                  context,
+                ).textTheme.bodyMedium?.copyWith(color: Colors.black54),
+              ),
+              const SizedBox(height: 20),
+              ListTile(
+                leading: const CircleAvatar(
+                  backgroundColor: Color(0xFFE8F5E9),
+                  child: Icon(Icons.download_rounded, color: Colors.green),
+                ),
+                title: const Text('Baixar / Escolher local'),
+                subtitle: const Text(
+                  'Salvar arquivo no dispositivo ou computador',
+                ),
+                onTap: () async {
+                  Navigator.of(bottomSheetContext).pop();
+                  try {
+                    await FileSaver.instance.saveFile(
+                      name:
+                          'terlinet_video_${DateTime.now().millisecondsSinceEpoch}',
+                      bytes: bytes,
+                      ext: 'mp4',
+                      mimeType: MimeType.other,
+                    );
+                    scaffoldMessenger.showSnackBar(
+                      const SnackBar(
+                        content: Text('Vídeo salvo com sucesso!'),
+                      ),
+                    );
+                    navigator.popUntil((route) => route.isFirst);
+                  } catch (e) {
+                    scaffoldMessenger.showSnackBar(
+                      SnackBar(content: Text('Erro ao salvar arquivo: $e')),
+                    );
+                  }
+                },
+              ),
+              const Divider(),
+              ListTile(
+                leading: const CircleAvatar(
+                  backgroundColor: Color(0xFFE3F2FD),
+                  child: Icon(Icons.share_rounded, color: Colors.blue),
+                ),
+                title: const Text('Compartilhar / Enviar'),
+                subtitle: const Text(
+                  'Enviar para WhatsApp, Drive, Arquivos, etc.',
+                ),
+                onTap: () async {
+                  Navigator.of(bottomSheetContext).pop();
+                  try {
+                    await Share.shareXFiles(
+                      [XFile(widget.videoPath)],
+                      text: 'Meu vídeo gravado com TerlineT Influencer',
+                    );
+                    navigator.popUntil((route) => route.isFirst);
+                  } catch (e) {
+                    scaffoldMessenger.showSnackBar(
+                      SnackBar(content: Text('Erro ao compartilhar: $e')),
+                    );
+                  }
+                },
+              ),
+            ],
           ),
-        ],
-      ),
-    );
+        ),
+      );
+    } catch (e) {
+      if (navigator.canPop()) {
+        navigator.pop();
+      }
+      scaffoldMessenger.showSnackBar(
+        SnackBar(content: Text('Erro ao preparar vídeo: $e')),
+      );
+    }
   }
 
   @override
@@ -121,7 +217,7 @@ class _VideoTrimPageState extends State<VideoTrimPage> {
         actions: [
           if (!_isLoading && _error == null)
             TextButton.icon(
-              onPressed: _saveTrimmedVideo,
+              onPressed: _promptSaveLocation,
               icon: const Icon(Icons.check, color: Colors.greenAccent),
               label: const Text(
                 'Salvar',
