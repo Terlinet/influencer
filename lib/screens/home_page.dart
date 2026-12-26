@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../widgets/floating_reactions.dart';
 import '../widgets/terlinet_logo.dart';
 import 'script_editor_page.dart';
+import 'tutorial_video_page.dart';
 
 class HomePage extends StatelessWidget {
   const HomePage({super.key});
@@ -11,6 +12,12 @@ class HomePage extends StatelessWidget {
     Navigator.of(
       context,
     ).push(MaterialPageRoute<void>(builder: (_) => const ScriptEditorPage()));
+  }
+
+  void _openTutorial(BuildContext context) {
+    Navigator.of(
+      context,
+    ).push(MaterialPageRoute<void>(builder: (_) => const TutorialVideoPage()));
   }
 
   @override
@@ -73,6 +80,16 @@ class HomePage extends StatelessWidget {
                                   onPressed: () => _start(context),
                                   icon: const Icon(Icons.play_arrow_rounded),
                                   label: const Text('Play'),
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              SizedBox(
+                                width: 200,
+                                height: 48,
+                                child: OutlinedButton.icon(
+                                  onPressed: () => _openTutorial(context),
+                                  icon: const Icon(Icons.help_outline_rounded),
+                                  label: const Text('Como usar'),
                                 ),
                               ),
                             ],
